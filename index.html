@@ -186,7 +186,7 @@ tr.row-line td{border-bottom:1px solid var(--line);}
     </div>
     <div class="foot-note">10の倍数の玉数は5玉・10玉どちらの包装でも適用可能。5の倍数のみ（25玉など）は5玉包装専用。</div>
   </div>
-  <div class="foot-note" style="text-align:center;margin-top:0">版 2026-11-07b（リセットで平均もOFF）</div>
+  <div class="foot-note" style="text-align:center;margin-top:0">版 2026-11-16（平均：ざっくり平均で収める）</div>
 </div>
 
 <div class="modal-bg" id="modalBg">
@@ -562,7 +562,8 @@ function solvePhone(items,caseCount,cap,combos){
 
 // ── 電話注文／平均：玉数の多い商品から順に、各ケースへできるだけ均等に分ける ──
 // 1商品ずつ「包装数÷ケース数」で配り、割り切れない分は空きの多いケースへ（同じなら前から）。
-// 入らない分は空きのあるケースへ1包装ずつ回す。それでも入らなければ最後のケースに入れて NG。
+// 入らない分は空きのあるケースへ1包装ずつ回す。それでも入らなければ空きの一番多いケースに入れ、
+// ほかの商品を1包装ずつ移して収める（ざっくり平均、avgRepair）。それでも無理なら最後のケースに入れて NG。
 function packAvg(items,caseCount,cap){
   const bins=newBins(caseCount);let ok=true;
   const free=b=>cap-b.total;
@@ -586,9 +587,68 @@ function packAvg(items,caseCount,cap){
       const i=byFree().find(j=>free(bins[j])>=w*left);
       if(i!==undefined){binPut(bins[i],it,left);left=0;}
     }
-    if(left>0){binPut(bins[bins.length-1],it,left);ok=false;}
+    // どこにも入らない分は、いったん空きの一番多いケースに入れて、ざっくり平均に組み直す
+    while(left>0){
+      const c=left>=u?u:left;
+      binPut(bins[byFree()[0]],it,c);left-=c;
+      if(!avgRepair(bins,cap))ok=false;
+    }
+  }
+  if(!ok){ // 組み直せなかった：超過分を最後のケースへ寄せる（従来どおりの表示）
+    return packAvgFallback(items,caseCount,cap);
   }
   return{bins,ok};
+}
+// ざっくり平均：重量オーバーのケースから、ほかの商品を1包装ずつ空きのあるケースへ移して収める
+// 移す包装は「オーバーが解消する中で一番軽い包装」→ 同じなら玉数の多い商品（均等さを崩しにくい）
+function avgRepair(bins,cap){
+  for(let guard=0;guard<200;guard++){
+    const o=bins.findIndex(b=>b.total>cap);
+    if(o<0)return true;
+    const over=bins[o].total-cap;let best=null;
+    bins[o].items.forEach(x=>{
+      if(x.count<x.unit)return;
+      const p=x.weight*x.unit;
+      bins.forEach((t,ti)=>{
+        if(ti===o||t.total+p>cap)return;
+        const fix=p>=over;
+        const better=!best||(fix!==best.fix?fix:fix?(p<best.p||(p===best.p&&x.count>best.x.count)):p>best.p);
+        if(better)best={x,ti,p,fix};
+      });
+    });
+    if(!best)return false;
+    const x=best.x;
+    x.count-=x.unit;bins[o].total-=best.p;
+    if(x.count===0)bins[o].items.splice(bins[o].items.indexOf(x),1);
+    binPut(bins[best.ti],x,x.unit);
+  }
+  return false;
+}
+// 組み直しでも入らないとき：従来どおり、入らない分を最後のケースに入れて NG
+function packAvgFallback(items,caseCount,cap){
+  const bins=newBins(caseCount);
+  const free=b=>cap-b.total;
+  const byFree=()=>bins.map((b,i)=>i).sort((a,c)=>free(bins[c])-free(bins[a])||a-c);
+  for(const it of priorityOrder(items)){
+    const u=it.unit,w=it.weight;
+    const packs=Math.floor(it.count/u),r=it.count%u;
+    const base=Math.floor(packs/caseCount),extra=packs%caseCount;
+    const want=new Array(caseCount).fill(base*u);
+    byFree().slice(0,extra).forEach(i=>{want[i]+=u;});
+    let left=it.count;
+    bins.forEach((b,i)=>{const t=Math.min(want[i],floorUnit(free(b),w,u));if(t>0){binPut(b,it,t);left-=t;}});
+    while(left-r>=u){
+      const i=byFree().find(j=>free(bins[j])>=w*u);
+      if(i===undefined)break;
+      binPut(bins[i],it,u);left-=u;
+    }
+    if(left>0){
+      const i=byFree().find(j=>free(bins[j])>=w*left);
+      if(i!==undefined){binPut(bins[i],it,left);left=0;}
+    }
+    if(left>0)binPut(bins[bins.length-1],it,left);
+  }
+  return{bins,ok:false};
 }
 // 各商品の玉数が全ケースで同じか（例：4ケースとも 10/10/70）
 function isPerfectSplit(bins){
