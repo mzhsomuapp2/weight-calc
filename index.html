@@ -93,13 +93,8 @@ tr.row-line td{border-bottom:1px solid var(--line);}
 .row-no{font-size:11px;font-weight:600;color:var(--muted);margin-left:3px;}
 .add-chip .row-no{color:var(--bg);opacity:.75;}
 .add-note{flex-basis:100%;margin-top:6px;font-size:17px;font-weight:800;color:#FFFFFF;}
-button.add-chip{border:1px solid var(--green);cursor:pointer;}
-.add-chip.off{background:transparent;color:var(--muted);border:1px dashed var(--muted);text-decoration:line-through;}
-.add-chip.off .row-no{color:var(--muted);}
-.add-toggle{margin-left:auto;font-size:14px;font-weight:700;padding:5px 14px;border-radius:6px;cursor:pointer;background:transparent;color:#FFFFFF;border:1px solid #FFFFFF;}
-.add-toggle:hover{background:rgba(255,255,255,.12);}
-.add-box.all-off .add-lbl{color:var(--muted);}
-.add-box.all-off .add-note{color:var(--muted);font-weight:700;font-size:15px;}
+.lock-btn{color:var(--muted);}
+.lock-btn.on{color:var(--bg);background:var(--blue);border-color:var(--blue);font-weight:700;}
 .combo-scroll{max-height:300px;overflow-y:auto;display:flex;flex-direction:column;gap:7px;padding-right:4px;}
 .combo-scroll::-webkit-scrollbar{width:7px;}
 .combo-scroll::-webkit-scrollbar-track{background:var(--bg);}
@@ -174,7 +169,7 @@ button.add-chip{border:1px solid var(--green);cursor:pointer;}
       <span id="saveComboWrap"><button class="btn primary" id="saveComboBtn">★ 組合せ保存</button></span>
       <button class="btn" id="clearBtn">入力クリア</button>
     </div>
-    <div class="foot-note">全行に重量と個数を入力し、フォーカスを外すと自動計算します。個数→Enter→単位欄。単位欄は←→で1/5/10切替。Ctrl+Deleteで行削除。Escでリセット（平均・足さない設定も元に戻ります）。追加の提案は「足さない」ボタンで全部、緑のチップを押すとその商品だけ足さずに振り分けます。</div>
+    <div class="foot-note">全行に重量と個数を入力し、フォーカスを外すと自動計算します。個数→Enter→単位欄。単位欄は←→で1/5/10切替。Ctrl+Deleteで行削除。Escでリセット（平均・足さない設定も元に戻ります）。増やしたくない商品は、入力行の「足さない」を押すと追加の提案から外れ、ほかの商品で足します。</div>
   </div>
 
   <div class="panel" id="comboPanel">
@@ -193,7 +188,7 @@ button.add-chip{border:1px solid var(--green);cursor:pointer;}
     </div>
     <div class="foot-note">10の倍数の玉数は5玉・10玉どちらの包装でも適用可能。5の倍数のみ（25玉など）は5玉包装専用。</div>
   </div>
-  <div class="foot-note" style="text-align:center;margin-top:0">版 2026-12-11（追加：足さないボタン・商品ごとに外せる）</div>
+  <div class="foot-note" style="text-align:center;margin-top:0">版 2026-12-11c（足さないは入力行のボタンだけ）</div>
 </div>
 
 <div class="modal-bg" id="modalBg">
@@ -216,7 +211,8 @@ const circled=n=>CIRCLED[n-1]||`(${n})`;
 
 let mode='aladdin';
 let avgMode=false; // 電話注文モードで「平均」ボタンが押されているか
-let state={cases:1,rows:[newRow(),newRow()],combos:[],noAdd:new Set()}; // noAdd：足さない行の id（リセットまで続く）
+// lockAdd：入力行の「足さない」にした行の id（追加候補に入れず、ほかの商品で足す）。リセットまで続く
+let state={cases:1,rows:[newRow(),newRow()],combos:[],lockAdd:new Set()};
 let autoCalcTimer=null;
 
 function newRow(){return{id:uid(),weight:'',count:'',unit:5};}
@@ -336,6 +332,7 @@ function renderRows(){
       <td><div class="sub-wrap"><div class="sub-val">${st?st.toLocaleString():'—'}</div><div class="sub-remain" id="rrem-${i}"></div></div></td>
       <td><div class="row-btns">
         <button class="btn fill-btn" data-action="fill" data-row="${i}" style="font-size:11px;padding:5px 7px">残りで計算</button>
+        <button class="btn lock-btn${state.lockAdd.has(r.id)?' on':''}" data-action="lock" data-row="${i}" style="font-size:11px;padding:5px 7px" title="押すと、この商品は追加の提案に入れません">${state.lockAdd.has(r.id)?'✓足さない':'足さない'}</button>
         <button class="btn del-btn" data-action="del" data-row="${i}" style="font-size:11px;padding:5px 7px">削除</button>
       </div></td>`;
     body.appendChild(tr);
@@ -356,6 +353,11 @@ function wireRows(){
   document.querySelectorAll('[data-action]').forEach(btn=>{
     if(btn.dataset.action==='fill')btn.addEventListener('click',()=>fillRow(+btn.dataset.row));
     if(btn.dataset.action==='del')btn.addEventListener('click',()=>delRow(+btn.dataset.row));
+    if(btn.dataset.action==='lock')btn.addEventListener('click',()=>{
+      const id=state.rows[+btn.dataset.row].id;
+      if(state.lockAdd.has(id))state.lockAdd.delete(id);else state.lockAdd.add(id);
+      renderRows();hideResult();scheduleAutoCalc();
+    });
   });
 }
 function onCellInput(e){
@@ -702,15 +704,14 @@ function solveAvg(items,caseCount,cap,combos){
 // ── 追加チェック（EC・電話共通）──
 // 全ケースの合計空き容量に、優先順で1包装ずつ足してみて、
 // 足した後にルール通り詰め直しても全部収まる場合だけ追加する。入らなくなるまで繰り返す。
-// skip：足さない商品の key（Set）、limit：商品ごとの上限玉数（省略時は上限なし）
-function tryAdditions(items,caseCount,cap,packFn,skip,limit){
+// skip：足さない商品の key（Set、入力行の「足さない」）
+function tryAdditions(items,caseCount,cap,packFn,skip){
   let cur=cloneItems(items);const added={};let guard=0;
   outer:while(guard++<80){
     const space=caseCount*cap-cur.reduce((s,x)=>s+x.weight*x.count,0);
     for(const it of priorityOrder(cur)){
       if(it.weight*it.unit>space)continue;
       if(skip&&skip.has(it.key))continue;
-      if(limit&&(added[it.key]||0)+it.unit>(limit[it.key]||0))continue;
       const trial=cur.map(x=>x.key===it.key?{...x,count:x.count+it.unit}:{...x});
       if(packFn(trial,caseCount,cap).ok){
         cur=trial;added[it.key]=(added[it.key]||0)+it.unit;continue outer;
@@ -721,26 +722,17 @@ function tryAdditions(items,caseCount,cap,packFn,skip,limit){
   return{items:cur,added};
 }
 
-// noAdd：足さないことにした商品（key の Set）。外した分をほかの商品で足し直すことはしない
-// （ほかの商品は、全部足せる場合に計算した玉数までしか足さない）
-function calculate(rows,caseCount,cap,mode,combos,avg,noAdd){
+// lock：入力行で「足さない」にした商品（key の Set）。追加候補に入れない（その分ほかの商品を足す）
+function calculate(rows,caseCount,cap,mode,combos,avg,lock){
   const items=toItems(rows);
   const packFn=mode==='aladdin'?packEC:avg?packAvg:packDP;
   const base=packFn(items,caseCount,cap);
-  let finalItems=items,added={},possible={};
-  if(base.ok){
-    possible=tryAdditions(items,caseCount,cap,packFn).added;
-    const skip=noAdd||new Set();
-    if(Object.keys(possible).some(k=>skip.has(k))){
-      const r=tryAdditions(items,caseCount,cap,packFn,skip,possible);finalItems=r.items;added=r.added;
-    }else{
-      finalItems=items.map(x=>({...x,count:x.count+(possible[x.key]||0)}));added=possible;
-    }
-  }
+  let finalItems=items,added={};
+  if(base.ok){const r=tryAdditions(items,caseCount,cap,packFn,lock);finalItems=r.items;added=r.added;}
   const res=mode==='aladdin'?packEC(finalItems,caseCount,cap)
     :avg?solveAvg(finalItems,caseCount,cap,combos)
     :solvePhone(finalItems,caseCount,cap,combos);
-  return{...res,added,possible,items:finalItems};
+  return{...res,added,items:finalItems};
 }
 
 // ── 自動補完（重量あり・個数なしの行） ──────────────────────
@@ -775,17 +767,14 @@ function doCalc(){
   const rows=state.rows.map((r,i)=>({row:i+1,weight:num(r.weight),count:num(r.count),unit:r.unit||5}))
     .filter(r=>r.weight>0&&r.count>0);
   if(!rows.length)return;
-  // 足さない設定は行の id で覚えておき、計算用の key（'row'+行番号）に直して渡す
-  const idOf=k=>state.rows[+k.slice(3)-1].id;
-  const skip=new Set(rows.filter(x=>state.noAdd.has(state.rows[x.row-1].id)).map(x=>'row'+x.row));
-  const r=calculate(rows,state.cases,CASE_SIZE,mode,state.combos,avgMode,skip);
+  // 「足さない」は行の id で覚えておき、計算用の key（'row'+行番号）に直して渡す
+  const lock=new Set(rows.filter(x=>state.lockAdd.has(state.rows[x.row-1].id)).map(x=>'row'+x.row));
+  const r=calculate(rows,state.cases,CASE_SIZE,mode,state.combos,avgMode,lock);
   // 同じ重量の商品が複数あるときだけ、小さく行番号（#n）を付けて区別する
   const dupW=new Set();const seen={};
   r.items.forEach(x=>{if(seen[x.weight])dupW.add(x.weight);seen[x.weight]=1;});
-  // 足せる商品すべて（足さない商品も取り消し線で出す）
-  const addList=Object.entries(r.possible).map(([k,v])=>{
-    const it=r.items.find(x=>x.key===k);
-    return{id:idOf(k),off:skip.has(k),html:`${it.weight}g×${v}玉${dupW.has(it.weight)?`<span class="row-no">#${it.row}</span>`:''}`};
+  const addList=Object.entries(r.added).map(([k,v])=>{
+    const it=r.items.find(x=>x.key===k);return `${it.weight}g×${v}玉${dupW.has(it.weight)?`<span class="row-no">#${it.row}</span>`:''}`;
   });
   // 入力行の「＋○玉 → △玉」表示用（行番号→追加玉数）
   state.added={};
@@ -820,25 +809,10 @@ function showResult(data,currentMode){
   banner.innerHTML='';
   if(msgs.length){const d=document.createElement('div');d.style.whiteSpace='pre-wrap';d.textContent=msgs.join('\n');banner.appendChild(d);}
   // 追加提案は「〇g×△玉」と注記を目立たせる
-  // 案A：「足さない／足す」ボタンで全部切り替え　案B：チップを押すとその商品だけ足さない（取り消し線）
+  // 増やしたくない商品は入力行の「足さない」で外す（結果側に切り替えボタンは置かない）
   if(data.addList.length){
-    const anyOn=data.addList.some(a=>!a.off),anyOff=data.addList.some(a=>a.off);
-    const box=document.createElement('div');box.className='add-box'+(anyOn?'':' all-off');
-    const lbl=anyOn?'＋追加できます':'追加しないで振り分けています（足せる量）';
-    const note=!anyOn?'※ 入力どおりの玉数で振り分けています。チップか「足す」を押すと追加します'
-      :anyOff?'※ 追加した場合の振り分けを表示しています（取り消し線の商品は足していません）'
-      :'※ 追加した場合の振り分けを表示しています';
-    box.innerHTML=`<span class="add-lbl">${lbl}</span>${data.addList.map(a=>`<button type="button" class="add-chip${a.off?' off':''}" data-id="${a.id}" title="${a.off?'押すと足します':'押すとこの商品は足しません'}">${a.html}</button>`).join('')}`
-      +`<button type="button" class="add-toggle" id="addToggle">${anyOn?'足さない':'足す'}</button><div class="add-note">${note}</div>`;
-    box.querySelectorAll('.add-chip').forEach(b=>b.onclick=()=>{
-      const id=b.dataset.id;
-      if(state.noAdd.has(id))state.noAdd.delete(id);else state.noAdd.add(id);
-      doCalc();
-    });
-    box.querySelector('#addToggle').onclick=()=>{
-      data.addList.forEach(a=>{if(anyOn)state.noAdd.add(a.id);else state.noAdd.delete(a.id);});
-      doCalc();
-    };
+    const box=document.createElement('div');box.className='add-box';
+    box.innerHTML=`<span class="add-lbl">＋追加できます</span>${data.addList.map(a=>`<span class="add-chip">${a}</span>`).join('')}<div class="add-note">※ 追加した場合の振り分けを表示しています</div>`;
     banner.appendChild(box);
   }
   if(msgs.length||data.addList.length){banner.className='banner '+(warn?'warn':'info');banner.style.display='block';}
@@ -1003,7 +977,7 @@ async function resetAll(){
   if(hasData){const ok=await showConfirm('入力をクリアし、ケース数を1に戻しますか？'+(avgMode?'（平均もOFFにします）':''),'リセット');if(!ok)return;}
   clearTimeout(autoCalcTimer);
   setAvgMode(false);
-  state.noAdd.clear();
+  state.lockAdd.clear();
   state.cases=1;state.rows=[newRow(),newRow()];
   renderRows();renderGauge();
   hideResult();
