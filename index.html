@@ -188,7 +188,7 @@ tr.row-line td{border-bottom:1px solid var(--line);}
     </div>
     <div class="foot-note">10の倍数の玉数は5玉・10玉どちらの包装でも適用可能。5の倍数のみ（25玉など）は5玉包装専用。</div>
   </div>
-  <div class="foot-note" style="text-align:center;margin-top:0">版 2026-12-11c（足さないは入力行のボタンだけ）</div>
+  <div class="foot-note" style="text-align:center;margin-top:0">版 2026-12-15（入らない行に「もう足せません」）</div>
 </div>
 
 <div class="modal-bg" id="modalBg">
@@ -313,7 +313,8 @@ function updateRowRemains(){
     const others=state.rows.filter((_,j)=>j!==i).reduce((s,x)=>s+sub(x),0);
     const space=target()-others;
     const can=floorUnit(space,w,r.unit||5);
-    el.textContent=can>0?`あと${can}玉`:'';
+    // 1包装も入らないときは、その旨と残り重量を出す
+    el.textContent=can>0?`あと${can}玉`:`もう足せません（残り${Math.max(0,space).toLocaleString()}g）`;
   });
 }
 
